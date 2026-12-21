@@ -49,6 +49,21 @@
 
 ---
 
+## 📚 文档导航
+- [docs/README.md](docs/README.md) — 各部分说明索引
+  - [01 主程序与协议拦截](docs/01_主程序与协议拦截.md)
+  - [02 引擎接入：Mortal 与 akochan](docs/02_引擎接入_Mortal与akochan.md)
+  - [03 自动匹配与连接自愈](docs/03_自动匹配与连接自愈.md)
+  - [04 本地解锁皮肤与装扮](docs/04_本地解锁皮肤与装扮.md)
+  - [05 牌谱与 Mortal 表工具链](docs/05_牌谱与Mortal表工具链.md)
+  - [06 离线研究与评估](docs/06_离线研究与评估.md)
+  - [07 探针与测试](docs/07_探针与测试.md)
+  - [08 目录文件说明](docs/08_目录文件说明.md)
+  - [09 FAQ 与排障](docs/09_FAQ与排障.md)
+- `docs/ARCHITECTURE.md`（开发/研究全记录）、`docs/使用说明.txt`（用户手册）、`docs/何切.txt` 等笔记
+
+---
+
 ## 📁 目录结构（节选）
 
 ```
@@ -62,9 +77,11 @@
 ├─ mahjong_analyzer_complete.py / wind_analyzer.py / bot_audit.py / paipu_probe.py
 ├─ liqi.proto / liqi_pb2.py    # 雀魂协议定义
 ├─ match_flow*.json / match_frames.json / auto_config.json
-├─ ARCHITECTURE.md             # 开发/研究全记录（很长的工程笔记）
-├─ 使用说明.txt                 # 用户手册
-├─ legacy/v3/                  # 历史 v3.x 安装包与说明
+├─ docs/                       # 各部分说明文档（README + 01-09）+ ARCHITECTURE.md + 使用说明.txt 等
+├─ tests/                      # 行为级探针 probe_r*.py 与 test_*.py（归档）
+├─ scripts/                    # 辅助工具（paipu_probe / bot_audit）+ scripts/dev/ + pack_release.py（打包）
+├─ releases/                   # 发布压缩包（安装包 zip）
+├─ legacy/v3/                  # 历史 v3.x 安装包、旧版程序与旧打包脚本
 └─ .workbuddy/
    ├─ akochan_src/             # akochan 引擎可执行 + 参数（system.exe / ai.dll / params/）
    ├─ tools/                   # 探针/审计/标定工具（probe_*.py 等 600+ 脚本）
@@ -150,6 +167,12 @@
 ## 📜 许可证
 - 本项目整体以 **GNU AGPL-3.0** 发布（原因：仓库包含来自 Equim-chan/Mortal 的衍生代码 `vendored/engine.py`、`vendored/model.py` 与 `libriichi` 编译产物，需与其许可证保持兼容）。见 [LICENSE](LICENSE)。
 - 第三方组件（Mortal / libriichi / akochan 等）归各自作者所有，遵循各自许可证。
+
+## 📦 发布包（releases/）
+旧版仓库只有 v3.x 的安装包（已归档到 `legacy/v3/`）。当前版本可通过 `scripts/pack_release.py` 重新生成：
+- `releases/日麻记牌器增强版_v3.10.0_轻量源码包_20261221.zip`：主程序 + 拦截器 + 解锁 + 文档 + `.workbuddy` 脚本（不含二进制引擎与权重）
+- `releases/日麻记牌器增强版_v3.10.0_完整包_20261221.zip`：在轻量包基础上附带 `.workbuddy/akochan_src` 引擎与 `.workbuddy/mortal/lib/libriichi.pyd`（**仍不含 Mortal 权重 `*.pth` 与登录态**，需按上文自行放置）
+> 解压后直接双击 `启动器.bat`；首次启动需扫码登录雀魂。
 
 ## ⚠️ 免责声明
 1. 本项目仅供**学习、研究与个人娱乐**，不得用于任何商业用途或破坏游戏公平性的行为。
