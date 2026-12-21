@@ -1,0 +1,8 @@
+numpy
+pillow
+playwright
+torch
+zstandard
+psutil
+fonttools
+requests

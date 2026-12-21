@@ -1,0 +1,273 @@
+================================================================================
+replay → mjai 转换链（终局模型复盘 · 路线 C 第一步）
+版本 r57.3 · 2026-10-25
+================================================================================
+
+【这套东西干什么】
+
+把雀魂拦截器导出的对局日志（logs/replay_*.json）转成 mjai 协议事件流，
+用于赛后复盘：把这局交给 Mortal / mjai-reviewer 分析，看"每一手 AI 会怎么打"
+对比"我们实际打了什么"，从而找出算法与 RL 终局模型的差距在哪些局面。
+
+★只做赛后复盘，不接实时对局★（实时 sidecar 是后续阶段）
+
+--------------------------------------------------------------------------------
+【怎么跑】在项目根目录执行（用系统 Python 3.14）
+
+  # 1) 只体检，不写文件（先确认数据健康）
+  "C:\Users\YYMY\AppData\Local\Programs\Python\Python314\python.exe" ^
+      .workbuddy\tools\replay_to_mjai.py --check
+
+  # 2) 全量转换并落盘（输出到 logs/mjai/）
+  "C:\Users\YYMY\AppData\Local\Programs\Python\Python314\python.exe" ^
+      .workbuddy\tools\replay_to_mjai.py
+
+  # 3) 只转某一场 / 只看某一场
+  ... replay_to_mjai.py --game 5
+  ... replay_to_mjai.py --limit 3 --check --verbose
+
+  # 4) 校验输出是否符合 mjai 协议
+  ... .workbuddy\tools\validate_mjai.py
+
+  # 5) 看数据质量报告
+  ... .workbuddy\tools\mjai_stats.py
+
+  # 6) 变异测试（验证校验器本身有效，改过代码后必跑）
+  ... .workbuddy\tools\mut_r573_invariants.py
+
+退出码：0 = 全部干净；1 = 有 ERR（会逐条打印）。
+
+--------------------------------------------------------------------------------
+【输出长什么样】
+
+logs/mjai/mjai_<日期>_<时间>_g<局号>.mjson      ← 纯 mjai 事件流，每行一个 JSON
+logs/mjai/mjai_<日期>_<时间>_g<局号>.meta.json  ← 诊断信息（座位反解结果、
+                                                   警告、首帧手牌、宝牌指示牌）
+
+mjson 示例：
+  {"type":"start_kyoku","bakaze":"E","dora_marker":"2p","kyoku":1,"honba":0,
+   "kyotaku":0,"oya":0,"scores":[25000,...],"tehais":[[...13张...],...]}
+  {"type":"tsumo","actor":0,"pai":"?"}                 ← "?" = 他家摸牌不可见
+  {"type":"dahai","actor":0,"pai":"1p","tsumogiri":false}
+  {"type":"pon","actor":2,"target":0,"pai":"S","consumed":["S","S"]}
+  {"type":"reach","actor":1}
+  ...
+  {"type":"hora","actor":2,"target":0,"pai":"5s"}
+  {"type":"end_kyoku"}
+
+--------------------------------------------------------------------------------
+【当前数据质量（2026-10-25 实测，25 场 / 405 局）】
+
+  转换成功            405 / 405 局        ERR=0
+  mjai 协议合规       405 / 405 文件
+  我方首帧手牌齐全    405 / 405 局        (100%)
+  我方出牌            4833 手             (牌面 100% 已知)
+  和了 / 流局         186 局 / 219 局
+  立直事件            273 次
+  摸牌可见率          26.0%               (他家摸牌日志里根本没有)
+  变异测试            5 / 5 被杀
+
+--------------------------------------------------------------------------------
+【已知限制（都写进了每局的 .meta.json，没有静默丢弃）】
+
+  1. 他家摸牌不可见 —— 日志只记我方摸牌，转成 mjai 的 "?"（协议原生表达）。
+     这不影响"我方该打哪张"的复盘质量（Mortal 视角 = 自家手牌 + 全场河 +
+     副露 + 立直，这些全齐），但他家的判断建议会打折扣。
+  2. 点数未知 —— scores 全填 25000 占位。复盘"打哪张"不受影响，
+     "顺位"/"打点"判断会失真。
+  3. hora 缺役种/符数/点数 —— 日志没有，只能记和牌牌面。
+  4. 流局原因统一记 exhaustive（日志不区分九种九牌等）。
+  5. 加杠的 consumed 用普通 5 占位（原刻子是否含赤 5 不可知）。
+  6. 岭上 / 抢杠 / 海底 / 换三张不建模（1267 局全为四门，无换三张）。
+  7. 副露类型由牌形推断 —— 三同码=碰、三连=吃、四同码=杠；
+     暗杠 vs 大明杠用"本巡是否已摸牌"判。
+
+--------------------------------------------------------------------------------
+【改代码前必读：六个数据真相】
+
+这些都是实测踩出来的，违反任何一条都会让统计结果整体错掉：
+
+  ① "我的座位=待定（起手张数与庄家座位矛盾…）" 出现 74/1267 局。
+     正则若硬要数字，这 74 局会整局丢失，且手牌快照会错位到下一局。
+
+  ② 我方和牌写作 "🎉 我荣和 / 我自摸"（350 次），不是 "玩家N荣和"。
+     只认后者会丢掉我方全部和牌事件。
+
+  ③ ★init 行里的座位号本身经常是错的★（日志写 0，实际是 3）。
+     不要信日志，用 pick_seat() 反解：4 个候选各回放一遍暗手，
+     取"每次出牌都能在手里找到"的那个。实测 274/405 局与日志自称不同。
+
+  ④ ★暗杠是独立行 "玩家N暗杠: X"（109 次），不在"副露"里★。
+     漏了它，暗手从那一刻起永久多 4 张，后面全崩。
+
+  ⑤ ★断线重连会重放整局动作（90 次）★：出现 "已从服务器重新抓取" 或
+     "SyncGame 未带快照" 后，程序按 actions 把历史动作再打一遍，
+     行格式与真实动作完全一样 ⇒ 一局出现 8 张同名牌。
+     处理：命中后丢弃牌事件直到下一个"对局初始化"。
+
+  ⑥ ★Dora 指示牌出现在"对局初始化"之前约 9 行 ⇒ 它属于下一局★。
+     硬证据：同一局里 "手牌: …6z" 与 "Dora指示牌: 6z" 并存
+     （同一张实体牌既在我手上又是指示牌，物理不可能）。
+     判据：已和牌 / 指示牌数 ≥ 1+杠数 / 该牌此刻在我方快照里 ⇒ 判为下一局。
+
+--------------------------------------------------------------------------------
+【改代码前必读：张数不变式的三个口径坑】
+
+  1. 不要写 concealed == 13 - 2×副露数（那只对吃/碰成立，杠是 3/4 张）。
+     正确形式：concealed + Σ副露牌数 == 13 + 杠数
+
+  2. 不要在"副露扣手"之后再比"出牌后张数" —— 期望值必须用出牌这一刻的累计值。
+
+  3. ★赤 5 必须独立记账★：5s 与 5sr 是两张不同的实体牌，同一局可同时存在
+     （实测连吃两次 4s，一次用 5sr 一次用 5s）。
+     守恒闸用 phys_key（37 种实体牌），牌效计算才用 mjai_idx（34 种身份）。
+
+  4. ★身份 ≠ 张数，必须分级★：实测有局副露"用 5sr+6s 吃 4s"，当时手牌是
+     "...446s..."（有 4s×2、6s、没有 5s）——数量对、身份不对。这是日志采样
+     缺陷（副露瞬间快照未刷新），不是转换错误。一律判 ERR 会把数据瑕疵
+     记到转换器头上 ⇒ 降级 WARN。
+
+--------------------------------------------------------------------------------
+【变异测试的边界（别把打不中的变异当证据）】
+
+  ✗ 删 / 重复一条 dahai —— 抓不到。张数账是"concealed + 副露 == 13+杠"，
+    与"出了几次牌"无关。
+  ✓ 删 / 重复一条我方 tsumo —— 能抓到（直接改动 concealed）。
+  ✗ 把 13 张手牌全换成北 —— 抓不到。张数账只认张数不认身份。
+  ✓ 把首帧手牌改成 14 张 —— 能抓到。
+  ✓ 注入第 5 张同名牌 —— 能抓到（牌山守恒）。
+
+--------------------------------------------------------------------------------
+【出牌自审复盘工具】
+
+  r57.3c · 2026-10-25 · 运行在项目根目录
+
+  把我们智能搭子的推荐出牌（logs/heuristic_analysis_*.txt）与实际打出
+  的牌（replay 日志）做 diff，算出"我们有多听话"。
+
+  运行（用系统 Python 3.14）：
+
+    # 全验 25 场，输出到终端
+    "C:\Users\YYMY\AppData\Local\Programs\Python\Python314\python.exe" ^
+        .workbuddy\tools\discard_audit.py --limit 25 --verbose
+
+    # 导出 CSV 明细
+    ... --dump logs/mjai/discard_audit.csv
+
+  输出指标：
+    一致率 98.1%     ← 推荐=实际
+    分歧 91 手：      ← 其中：
+      - 静默丢弃 84 手（92%）    ← 配对成功但没注入
+      - 闸门拦截 3 手（3%）      ← 注入了但被 danger guard 挡下
+      - 注入但打了别的 4 手（4%） ← 命令注入了，但实际放弃
+
+  核心修复（r57.3c）—— ★pending_me 锚点★：
+    问题：首次修座位反解后，仍有 85 手被误判为 "injected_but_differs"。
+    原因：其他家出牌时清掉了 rec，但下一手我可配对。这不应该是分歧。
+    修复：用 "服务器已受理操作请求" 锁定被注入的请求，在紧随其后的
+          "玩家N出牌:" 行判定 pending_me，立即配对并清空。
+
+  导出文件：
+    logs/mjai/discard_audit.csv（4883 行明细）
+
+================================================================================
+【Mortal 推荐接入（占位实现 · 待网络恢复）】
+
+  r57.3d · 2026-10-25 · 当前为占位实现（本机网络受限）
+
+  组件：
+    - .workbuddy/tools/mortal_wrapper.py      ← Mortal 推荐接口占位
+    - .workbuddy/tools/mortal_vs_own.py       ← 三方对比（Mortal vs 我们 vs 实际）
+    - .workbuddy/tools/mortal_接入说明.md      ← 完整接入指南
+
+  运行（占位模式，用系统 Python 3.14）：
+
+    # 检查 Mortal 可用性
+    python .workbuddy/tools/mortal_wrapper.py check
+
+    # 审阅单场（抽样历史推荐日志）
+    python .workbuddy/tools/mortal_wrapper.py review --input logs/mjai/mjai_TEST.mjson --seat 0
+
+    # 批审全量（输出到 logs/mortal/）
+    python .workbuddy/tools/mortal_wrapper.py review --input logs/mjai --seat 3 --output logs/mortal
+
+    # 三方对比报告
+    python .workbuddy/tools/mortal_vs_own.py
+
+  当前占位行为：
+    - 返回 status=placeholder_mortal_not_available
+    - Top-1 抽样自历史 heuristic_analysis_final.txt（若存在）
+    - 否则固定返回 "5s"
+    - 接口完整：recommend() / batch_review() / stream_recommend()
+
+  真实接入清单（网络恢复后）：
+    1. 安装 Rust 工具链（MSYS2 + mingw-w64-x86_64-rust）
+    2. cargo install mjai-reviewer
+    3. 下载 Mortal 权重（从 Akagi Discord / HuggingFace）
+    4. 配置 .env：MORTAL_PATH=<binary> + MORTAL_MODEL=<pth>
+    5. 替换 mortal_wrapper.py 内部调用为真实 mjai-reviewer subprocess
+    6. 运行三方对比，产出分歧数据集
+
+  已知限制：
+    - 依赖 libriichi（Rust 扩展），必须从源构建
+    - 字牌/花字/异步张统计表未植入（Mortal v2+ 已更新）
+    - 本机需 march=native 编译优化
+
+================================================================================
+【下一步（路线 A/C 的后续）】
+
+
+================================================================================
+r57.4 新增：akochan 真实引擎复盘（2026-10-25）
+================================================================================
+
+【已就位的真实引擎】
+
+1. mjai-reviewer（Rust，78MB）
+   路径: .workbuddy/tmp/mjai-reviewer/target/x86_64-pc-windows-gnu/release/mjai-reviewer.exe
+   支持引擎: mortal / akochan
+   用法: mjai-reviewer.exe -e akochan --akochan-exe <path> -i <tenhou_log>
+
+2. akochan（C++，system.exe 18.5MB + ai.dll 31MB）
+   路径: .workbuddy/tmp/akochan/
+   用法: system.exe pipe_detailed tactics.json <seat>
+   输入: stdin 每行一个 mjai 事件（必须先送 start_game）
+   输出: 每个决策点一行 JSON 候选数组
+
+3. akochan 参数文件（709 个）
+   路径: .workbuddy/tmp/akochan/params/
+   来源: critter-mj/akochan GitHub 经 jsDelivr CDN
+
+【engine_review.py 用法】
+
+    # 单局
+    python .workbuddy/tools/engine_review.py --input <mjson> --out result.json
+
+    # 全量（405 局，约 5 小时）
+    python .workbuddy/tools/engine_review.py --batch "logs/mjai/*.mjson"
+
+    # 坐席自动反解（默认）：找 start_kyoku.tehais 可见牌最多的座位
+    # 超时 45s/局，增量保存（每 10 局）
+
+【akochan_vs_actual.py 用法】
+
+    python .workbuddy/tools/akochan_vs_actual.py
+    # 输出: logs/akochan_vs_actual.md + .csv
+
+【关键环境变量】
+
+    OMP_NUM_THREADS=4    # 必须！OpenMP 默认线程数 > 4 会越界崩溃
+    PATH 含 mingw64/bin  # akochan 依赖的 DLL
+
+【已知限制】
+
+- 少数复杂牌形 akochan 穷举搜索超 45s，超时后保留已产出的决策
+- 局末 assert tsumo_haiyama + tsumo_rinshan <= 70（暗手不可见），不影响之前输出
+- 36.1% 初始一致率（10 局样本）——akochan 与玩家打法差异大，正是复盘价值所在
+
+【Mortal 接入状态】
+
+- mjai-reviewer 已编译，支持 -e mortal
+- 需要: mortal 二进制 + 权重文件（尚未获取）
+- 获取途径: Akagi Discord / HuggingFace Community / ModelScope
+- 临时方案: 用 akochan 作为对比引擎（纯统计表，无需 NN 权重）
